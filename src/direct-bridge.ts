@@ -133,6 +133,11 @@ const RESUME_SETTLE_MS = 700;
  *  enough that a fresh `pi` in the same pane is picked up while you watch. */
 const PI_DISCOVER_TTL_MS = 10_000;
 const RESUME_DEADLINE_MS = 15_000;
+/** How many restored shells start at once after a reboot. Each is a login
+ *  shell sourcing rc files (nvm alone is seconds of CPU); starting ninety at
+ *  once made every one of them take minutes. A slot frees when its shell goes
+ *  quiet (the same settle the resume waits for). */
+const RESTORE_CONCURRENCY = 4;
 
 /** Run a background sweep's command at reduced scheduling priority.
  *
@@ -1012,7 +1017,12 @@ export class DirectBridge {
   /** Per-session state on disk, one file each (see session-store.ts). */
   /** Restored panes whose agent is waiting to be started again, keyed by
    *  session id. See scheduleAgentResume. */
-  private pendingResumes = new Map<string, { command: string; timer: ReturnType<typeof setTimeout>; deadline: number }>();
+  private pendingResumes = new Map<string, { command?: string; timer: ReturnType<typeof setTimeout>; deadline: number }>();
+  /** Restored panes whose fresh shell has not been started yet, in start
+   *  order (see startRestoredShells). Listed in `sessions` meanwhile, pid 0. */
+  private restoreQueue: { id: string; resume?: string }[] = [];
+  /** Restored shells started and not yet settled: each holds a slot. */
+  private restoreStarting = new Set<string>();
 
   private store = new SessionStore();
   /** Port the HTTP server is actually listening on, told to us by index.ts.
@@ -1782,6 +1792,7 @@ export class DirectBridge {
   ): (() => void) | null {
     const sess = this.sessions.get(sessionId);
     if (!sess) return null;
+    if (this.restoreQueue.length) this.bumpRestore(sessionId);
 
     if (cols && rows) {
       this.daemon.sendFire({ type: 'resize', id: sessionId, cols, rows });
@@ -1865,12 +1876,14 @@ export class DirectBridge {
    * that point they are driving and an injected line would land in the middle
    * of what they wrote.
    */
-  private scheduleAgentResume(id: string, command: string): void {
+  private scheduleAgentResume(id: string, command?: string): void {
     this.cancelAgentResume(id);
+    // Silence before the first byte is not "settled": rc files (nvm) run
+    // quietly for seconds. Only the deadline fires before the shell speaks.
     this.pendingResumes.set(id, {
       command,
       deadline: Date.now() + RESUME_DEADLINE_MS,
-      timer: setTimeout(() => this.fireAgentResume(id), RESUME_SETTLE_MS),
+      timer: setTimeout(() => this.fireAgentResume(id), RESUME_DEADLINE_MS),
     });
   }
 
@@ -1889,7 +1902,7 @@ export class DirectBridge {
     const pending = this.pendingResumes.get(id);
     if (!pending) return;
     this.cancelAgentResume(id);
-    if (!this.sessions.has(id)) return;
+    if (!this.sessions.has(id) || !pending.command) return;
     logger.info(`Restarting agent in ${id}: ${pending.command}`);
     this.daemon.sendFire({ type: 'write', id, data: pending.command + '\r' });
   }
@@ -1899,6 +1912,41 @@ export class DirectBridge {
     if (!pending) return;
     clearTimeout(pending.timer);
     this.pendingResumes.delete(id);
+    // Settled, typed into or closed: either way its shell is past the costly
+    // part of starting, so the next restored shell may go.
+    if (this.restoreStarting.delete(id)) this.startRestoredShells();
+  }
+
+  /** Start queued restored shells while fewer than RESTORE_CONCURRENCY are
+   *  still starting. Each one waits in pendingResumes (with or without an
+   *  agent command) until its output settles, which frees its slot. */
+  private startRestoredShells(): void {
+    while (this.restoreStarting.size < RESTORE_CONCURRENCY && this.restoreQueue.length) {
+      const { id, resume } = this.restoreQueue.shift()!;
+      const sess = this.sessions.get(id);
+      if (!sess) continue; // closed while it waited
+      this.restoreStarting.add(id);
+      void (async () => {
+        try {
+          const resp = await this.daemon.request({ type: 'create', id, cwd: sess.path, cols: sess.cols, rows: sess.rows, env: agentEnv(id, this.listenPort) });
+          if (!this.sessions.has(id)) { this.daemon.sendFire({ type: 'kill', id }); throw new Error('closed while starting'); }
+          sess.pid = resp.pid ?? 0;
+          await this.daemon.request({ type: 'subscribe', id });
+          logger.info(`Restored session (fresh shell): ${id} (${sess.name}) at ${sess.path}`);
+          this.scheduleAgentResume(id, resume);
+        } catch (e) {
+          logger.debug(`Failed to restore session ${id}: ${e}`);
+          this.restoreStarting.delete(id);
+          this.startRestoredShells();
+        }
+      })();
+    }
+  }
+
+  /** A client opened a pane whose shell is still queued: start it next. */
+  private bumpRestore(id: string): void {
+    const i = this.restoreQueue.findIndex(q => q.id === id);
+    if (i > 0) this.restoreQueue.unshift(...this.restoreQueue.splice(i, 1));
   }
 
   async sendKeys(sessionId: string, command: string): Promise<void> {
@@ -2371,37 +2419,41 @@ export class DirectBridge {
         if (num >= this.nextId) this.nextId = num + 1;
         logger.info(`Reconnected to live session: ${id} (${info.name})`);
       } else {
-        // Session died (reboot). Recreate with fresh shell, restore scrollback.
-        try {
-          const resp = await this.daemon.request({ type: 'create', id, cwd: info.path, cols: 120, rows: 40, env: agentEnv(id, this.listenPort) });
-          const sess: DirectSession = {
-            id, name: info.name, path: info.path, pid: resp.pid ?? 0,
-            ring, cols: 120, rows: 40, createdAt: Date.now(), sessionType: info.sessionType,
-            isHeadless: info.isHeadless, ...(info.sideOf ? { sideOf: info.sideOf } : {}),
-          };
-          this.sessions.set(id, sess);
-          await this.daemon.request({ type: 'subscribe', id });
-          const num = parseInt(id.replace('direct-', ''), 10);
-          if (num >= this.nextId) this.nextId = num + 1;
-          logger.info(`Restored session (fresh shell): ${id} (${info.name}) at ${info.path}`);
-          // The shell is fresh, so whatever agent was running in this pane is
-          // gone with the machine. `sessionType` is the last agent seen in it,
-          // and its conversation is still on disk — start it again on the pane's
-          // own directory. A headless pane is sheepit's own singleton PTY, not
-          // somebody's work, so it is left alone.
-          let resume = info.sessionType ? AGENT_RESUME_COMMANDS[info.sessionType] : undefined;
-          // Claude was mid-turn when the machine went (its last reported state
-          // was busy or a prompt): `-c` brings the conversation back idle, so
-          // also hand it a prompt to carry on. Only those — an idle one woken
-          // too would cost a turn over its whole context for nothing.
-          if (resume && info.sessionType === 'claude' && (info.agent?.state === 'busy' || info.agent?.state === 'waiting')) {
-            resume += ` '${CONTINUE_AFTER_RESTART}'`;
-          }
-          if (resume && !info.isHeadless && resumeAgents) this.scheduleAgentResume(id, resume);
-        } catch (e) {
-          logger.debug(`Failed to restore session ${id}: ${e}`);
+        // Session died (reboot). List it now, with its scrollback, so its pen
+        // survives; its fresh shell starts from a bounded queue (see
+        // startRestoredShells) — starting every login shell at once is what
+        // made a reboot take minutes.
+        const sess: DirectSession = {
+          id, name: info.name, path: info.path, pid: 0,
+          ring, cols: 120, rows: 40, createdAt: Date.now(), sessionType: info.sessionType,
+          isHeadless: info.isHeadless, ...(info.sideOf ? { sideOf: info.sideOf } : {}),
+        };
+        this.sessions.set(id, sess);
+        const num = parseInt(id.replace('direct-', ''), 10);
+        if (num >= this.nextId) this.nextId = num + 1;
+        // The shell is fresh, so whatever agent was running in this pane is
+        // gone with the machine. `sessionType` is the last agent seen in it,
+        // and its conversation is still on disk — start it again on the pane's
+        // own directory. A headless pane is sheepit's own singleton PTY, not
+        // somebody's work, so it is left alone.
+        let resume = info.sessionType ? AGENT_RESUME_COMMANDS[info.sessionType] : undefined;
+        // Claude was mid-turn when the machine went (its last reported state
+        // was busy or a prompt): `-c` brings the conversation back idle, so
+        // also hand it a prompt to carry on. Only those — an idle one woken
+        // too would cost a turn over its whole context for nothing.
+        if (resume && info.sessionType === 'claude' && (info.agent?.state === 'busy' || info.agent?.state === 'waiting')) {
+          resume += ` '${CONTINUE_AFTER_RESTART}'`;
         }
+        const doResume = resume && !info.isHeadless && resumeAgents;
+        this.restoreQueue.push({ id, ...(doResume ? { resume } : {}) });
       }
+    }
+    // Headless shells (side and scratch terminals) last: nobody is waiting on them.
+    this.restoreQueue.sort((a, b) =>
+      Number(!!this.sessions.get(a.id)?.isHeadless) - Number(!!this.sessions.get(b.id)?.isHeadless));
+    if (this.restoreQueue.length) {
+      logger.info(`Starting ${this.restoreQueue.length} restored shells, ${RESTORE_CONCURRENCY} at a time`);
+      this.startRestoredShells();
     }
 
     // Prime `liveApp` before any client can reconnect. Without this the first
