@@ -83,3 +83,21 @@ describe('Notification is two different events wearing one name', () => {
     expect((await report('idle', { hook_event_name: 'Stop' })).state).toBe('idle')
   })
 })
+
+describe('/resume swaps the conversation under the pane', () => {
+  it('SessionEnd does not name the file being left — it could land after the new one', async () => {
+    const body = await report('unknown', {
+      hook_event_name: 'SessionEnd', session_id: 'old', transcript_path: '/x/old.jsonl',
+    })
+    expect(body.transcriptPath).toBeUndefined()
+    expect(body.agentSessionId).toBeUndefined()
+  })
+
+  it('SessionStart(resume) names the file being resumed', async () => {
+    const body = await report('unknown', {
+      hook_event_name: 'SessionStart', source: 'resume', session_id: 'new', transcript_path: '/x/new.jsonl',
+    })
+    expect(body.transcriptPath).toBe('/x/new.jsonl')
+    expect(body.agentSessionId).toBe('new')
+  })
+})

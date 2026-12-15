@@ -414,8 +414,10 @@ VITE_PID=$!
 # their ports do not answer, so launching before they are up races it into
 # spawning a second Vite on the same port.
 if [ "$DESKTOP" -eq 1 ]; then
+  # Generous: a restart that replays many sessions, or a tsx restart while
+  # editing, can take a minute or more before the backend listens.
   wait_for_port() {
-    local port=$1 deadline=$((SECONDS + 60))
+    local port=$1 deadline=$((SECONDS + 300))
     while [ $SECONDS -lt $deadline ]; do
       (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && { exec 3<&-; return 0; }
       sleep 0.2

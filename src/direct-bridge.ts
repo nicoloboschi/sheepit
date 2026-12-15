@@ -1176,7 +1176,11 @@ export class DirectBridge {
     this.prCacheInterval = setInterval(() => this._refreshPRCache(), 120_000);
 
     // Populate git cache BEFORE first session discovery so git info is available
-    await this._refreshGitCache();
+    // Not awaited: one `git status` per pane folder, 3-5s each in a big
+    // checkout, held the port shut for ~45s with 50 folders, long enough for
+    // `dev.sh --desktop` to give up on the window. Branch and dirty dot fill
+    // in on the next session list instead.
+    void this._refreshGitCache();
     await this.discoverSessions();
     // PR chips otherwise stay blank until the first (now much later) tick.
     // Not awaited: it's a network call and nothing depends on it to start.
@@ -1301,10 +1305,56 @@ export class DirectBridge {
       });
     }
 
+    // A rename that waited for the turn to end can go in now.
+    if (state === 'idle') this.flushAgentRename(sessionId);
+
     // Publish immediately: waiting for the next sweep would give back the very
     // latency this whole mechanism exists to remove.
     this.publishActivity(sessionId);
     return true;
+  }
+
+  /**
+   * Renaming a pane renames its Claude Code session too, by typing
+   * `/rename <name>` into it — the same channel the native view sends with.
+   *
+   * Only while the agent is idle: typed mid-turn it would be queued as a
+   * prompt, and on a permission dialog it would answer it. A busy pane keeps
+   * the name here and gets it when its turn ends (`setAgentState`). Last
+   * rename wins. The Enter is its own write, for the reason in
+   * `NativeSession.send`.
+   */
+  private pendingAgentRename = new Map<string, string>();
+
+  renameAgent(sessionId: string, name: string): boolean {
+    const sess = this.sessions.get(sessionId);
+    // The live process, not the pane's history: a pane that once ran Claude
+    // and is a plain shell now would get `/rename` as a shell command.
+    if (!sess || !this.procInfo.get(sessionId)?.isClaudeCode) return false;
+    // One line, no control bytes: anything else would type keys into the TUI.
+    const clean = name.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 100);
+    if (!clean) return false;
+    this.pendingAgentRename.set(sessionId, clean);
+    this.flushAgentRename(sessionId);
+    return true;
+  }
+
+  /** A sheepit rename not yet typed into the agent. The namer leaves the pane
+   *  alone meanwhile, or it would put the agent's old title back. */
+  hasPendingAgentRename(sessionId: string): boolean {
+    return this.pendingAgentRename.has(sessionId);
+  }
+
+  private flushAgentRename(sessionId: string): void {
+    const name = this.pendingAgentRename.get(sessionId);
+    if (name === undefined) return;
+    const state = this.freshAgentState(sessionId);
+    if (state === 'busy' || state === 'waiting') return;
+    this.pendingAgentRename.delete(sessionId);
+    if (!this.procInfo.get(sessionId)?.isClaudeCode) return;
+    this.daemon.sendFire({ type: 'write', id: sessionId, data: `/rename ${name}` });
+    setTimeout(() => this.daemon.sendFire({ type: 'write', id: sessionId, data: '\r' }), 250);
+    logger.info(`Renamed agent in ${sessionId} → "${name}"`);
   }
 
   /** Sessions with no work in them yet: freshly started, or just `/clear`ed.
@@ -1776,6 +1826,7 @@ export class DirectBridge {
     this.agentState.delete(sessionId);
     this.agentTurns.delete(sessionId);
     this.store.delete(sessionId);
+    this.pendingAgentRename.delete(sessionId);
     this.onSessionClosed?.(sessionId);
 
     for (const kid of sideKids) await this.closeSession(kid);

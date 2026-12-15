@@ -273,6 +273,15 @@ describe('the agent\'s own title', () => {
     expect(readAgentTitle(path)).toBe('Litellm-sdk bedrock support');
   });
 
+  it('prefers the name you gave with /rename over the agent\'s own', () => {
+    const path = write([
+      JSON.stringify({ type: 'user', message: { content: 'hello' } }),
+      JSON.stringify({ type: 'custom-title', customTitle: 'Pivot' }),
+      JSON.stringify({ type: 'ai-title', aiTitle: 'Trip planner UX overhaul' }),
+    ]);
+    expect(readAgentTitle(path)).toBe('Pivot');
+  });
+
   // Codex writes no title at all: session_meta, turn_context, response_item and
   // nothing else. Half the flock takes this path, so it is a normal answer.
   it('says nothing for a transcript with no title in it', () => {

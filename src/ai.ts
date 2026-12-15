@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync, statSync } from 'fs';
 import { join, dirname } from 'path';
 import { configDir } from './paths.js';
 import { logger } from './server.js';
@@ -225,6 +225,13 @@ export function normalizeAssignedName(raw: string, opts?: { keepCase?: boolean }
  * one per turn, and only the last one is the current title.
  */
 export function readAgentTitle(transcriptPath: string): string | null {
+  const t = readAgentTitles(transcriptPath);
+  return t.custom ?? t.ai;
+}
+
+/** Both titles from the tail: `custom` is the person's `/rename`, `ai` the
+ *  agent's own. Either may be null. */
+export function readAgentTitles(transcriptPath: string): { custom: string | null; ai: string | null } {
   const TAIL = 256 * 1024;
   let fd: number | null = null;
   try {
@@ -235,20 +242,29 @@ export function readAgentTitle(transcriptPath: string): string | null {
     readSync(fd, buf, 0, length, size - length);
     // A tail almost always starts mid-line; that first partial line is dropped
     // rather than parsed, and it can never be the last title anyway.
+    //
+    // A `custom-title` row is the name the person gave with `/rename`, and it
+    // beats the agent's own: Claude Code re-appends it near the end, so the
+    // tail holds it for as long as it holds an `ai-title`.
     const lines = buf.toString('utf8').split('\n');
+    let aiTitle: string | null = null;
     for (let i = lines.length - 1; i >= 1; i--) {
       const line = lines[i]!;
-      if (!line.includes('"ai-title"')) continue;
+      const custom = line.includes('"custom-title"');
+      if (!custom && (aiTitle || !line.includes('"ai-title"'))) continue;
       try {
-        const row = JSON.parse(line) as { type?: string; aiTitle?: unknown };
-        if (row.type === 'ai-title' && typeof row.aiTitle === 'string' && row.aiTitle.trim()) {
-          return row.aiTitle.trim();
+        const row = JSON.parse(line) as { type?: string; aiTitle?: unknown; customTitle?: unknown };
+        if (row.type === 'custom-title' && typeof row.customTitle === 'string' && row.customTitle.trim()) {
+          return { custom: row.customTitle.trim(), ai: aiTitle };
+        }
+        if (!aiTitle && row.type === 'ai-title' && typeof row.aiTitle === 'string' && row.aiTitle.trim()) {
+          aiTitle = row.aiTitle.trim();
         }
       } catch { /* a row we cannot read is not a title */ }
     }
-    return null;
+    return { custom: null, ai: aiTitle };
   } catch {
-    return null;
+    return { custom: null, ai: null };
   } finally {
     if (fd !== null) try { closeSync(fd); } catch { /* already gone */ }
   }
@@ -393,6 +409,11 @@ export class AIService {
    * from the name's shape (see looksLikeAssignedName).
    */
   private aiAssignedName = new Map<string, string>();
+  /** The last `/rename` seen per pane, and the transcript mtime it came from.
+   *  A *change* is applied even over a hand-typed name: it is a human's choice
+   *  too, and sheepit's own renames reach the agent as `/rename` as well, so
+   *  the two names stay one. The first sighting only records. */
+  private customTitles = new Map<string, { mtime: number; title: string | null }>();
 
   getConfig(): AIConfig {
     return readAiConfig();
@@ -501,6 +522,14 @@ export class AIService {
       // clears the flag (see clearSessionFresh).
       if ((session as { fresh?: boolean }).fresh) continue;
 
+      // A sheepit rename still waiting to be typed into the agent: its
+      // transcript has the old name, and reading it now would put that back.
+      if (this.bridge.hasPendingAgentRename(session.id)) continue;
+      if (await this._followAgentRename(session.id, session.name)) {
+        this.lastNamed.set(session.id, Date.now());
+        continue;
+      }
+
       // Eligibility: we touch a session's name only if it's still a default
       // shell-ish name, OR it currently matches a name we previously assigned
       // (so we can refresh it as the user's work evolves). If the user has
@@ -515,6 +544,23 @@ export class AIService {
         this.lastNamed.set(session.id, Date.now());
       }
     }
+  }
+
+  /** Apply a `/rename` done in the agent. True when it renamed the pane. */
+  private async _followAgentRename(sessionId: string, current: string): Promise<boolean> {
+    const transcript = this.bridge!.resolveAgentTranscript(sessionId);
+    if (!transcript) return false;
+    let mtime = 0;
+    try { mtime = statSync(transcript).mtimeMs; } catch { return false; }
+    const seen = this.customTitles.get(sessionId);
+    if (seen && seen.mtime === mtime) return false;
+    const title = readAgentTitles(transcript).custom;
+    this.customTitles.set(sessionId, { mtime, title });
+    if (!seen || !title || title === seen.title || title === current) return false;
+    await this.bridge!.renameSession(sessionId, title);
+    this.aiAssignedName.set(sessionId, title);
+    logger.info(`Named ${sessionId} → "${title}" (agent /rename)`);
+    return true;
   }
 
   /** The name this service last assigned to a session, if any. */
@@ -553,7 +599,16 @@ export class AIService {
   private async _nameSession(sessionId: string): Promise<void> {
     const transcript = this.bridge!.resolveAgentTranscript(sessionId);
     if (!transcript) return;
-    const title = readAgentTitle(transcript) ?? readOpeningPrompt(transcript);
+    const titles = readAgentTitles(transcript);
+    // The person's own `/rename` is taken as typed, not reshaped like a title.
+    if (titles.custom) {
+      if (this.aiAssignedName.get(sessionId) === titles.custom) return;
+      await this.bridge!.renameSession(sessionId, titles.custom);
+      this.aiAssignedName.set(sessionId, titles.custom);
+      logger.info(`Named ${sessionId} → "${titles.custom}" (agent /rename)`);
+      return;
+    }
+    const title = titles.ai ?? readOpeningPrompt(transcript);
     if (!title) return;
 
     // Case is kept: the title is written Sentence case on purpose and reads as

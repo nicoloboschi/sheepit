@@ -986,6 +986,8 @@ export function createApiRouter(bridge: DirectBridge, logBuffer: LogBuffer, ai: 
       const { name } = req.body as { name?: string };
       if (!name?.trim()) return res.status(400).json({ error: 'name required' });
       await bridge.renameSession(req.params.id, name.trim());
+      // Bound to the agent's own name: the pane's Claude Code gets `/rename`.
+      bridge.renameAgent(req.params.id, name.trim());
       res.json({ ok: true });
     } catch (e) {
       res.status(500).json({ error: String(e) });

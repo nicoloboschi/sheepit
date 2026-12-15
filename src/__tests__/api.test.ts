@@ -18,6 +18,7 @@ const mockBridge: DirectBridge = {
   getSessionPid: vi.fn().mockResolvedValue(null),
   createSession: vi.fn().mockResolvedValue('$1'),
   renameSession: vi.fn().mockResolvedValue(undefined),
+  renameAgent: vi.fn().mockReturnValue(false),
   closeSession: vi.fn().mockResolvedValue(undefined),
   getScrollbackPath: vi.fn().mockReturnValue('/tmp/nonexistent-scrollback.log'),
   diagnostics: vi.fn().mockReturnValue({
@@ -137,6 +138,7 @@ describe('POST /api/sessions/:id/rename', () => {
     expect(res.status).toBe(200)
     const body = await res.json() as { ok: boolean }
     expect(body.ok).toBe(true)
+    expect(mockBridge.renameAgent).toHaveBeenCalledWith('$0', 'new-name')
     expect(mockBridge.renameSession).toHaveBeenCalledWith('$0', 'new-name')
   })
 

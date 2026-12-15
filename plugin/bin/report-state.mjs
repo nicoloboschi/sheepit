@@ -199,7 +199,14 @@ async function run(raw) {
     // said rather than from what is still on screen. Claude Code hands the
     // path to every hook; Codex hands none, but its rollout file is named
     // after the session id above, which is how the server finds it.
-    const transcriptPath = typeof payload.transcript_path === 'string' && payload.transcript_path
+    //
+    // Except on SessionEnd. `/resume` ends one conversation and starts another
+    // in the same pane, and the ending one's report names the OLD file. Both
+    // hooks post at once, so the old path could land last and stick; the pane
+    // then showed the conversation it had left until the next prompt.
+    // SessionStart(resume) names the new file.
+    const ending = payload.hook_event_name === 'SessionEnd';
+    const transcriptPath = !ending && typeof payload.transcript_path === 'string' && payload.transcript_path
       ? payload.transcript_path.slice(0, 1024)
       : undefined;
 
@@ -207,7 +214,7 @@ async function run(raw) {
       `${base}/api/sessions/${encodeURIComponent(sessionId)}/agent-state`,
       {
         state: STATE, source: SOURCE, event: payload.hook_event_name,
-        agentSessionId: payload.session_id, transcriptPath, prompt, response,
+        agentSessionId: ending ? undefined : payload.session_id, transcriptPath, prompt, response,
       },
       controller.signal,
     );

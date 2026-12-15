@@ -302,6 +302,12 @@ one-over-two, 4 as 2×2). No draggable separators; don't bring back
 
 - **The agent's own title is the name.** Claude Code writes an `ai-title` row
   each turn; `readAgentTitle` reads the last one from the transcript tail.
+  A `custom-title` row (the user's `/rename`) beats it.
+- **A pane's name and its Claude Code name are one.** A sheepit rename types
+  `/rename <name>` into the pane (`renameAgent`), only while the agent is idle
+  (else held until `Stop`; the namer skips the pane meanwhile), and only if the
+  live process is Claude. A `/rename` in the agent renames the pane even over a
+  hand-typed name, but only on a *change* (`_followAgentRename`).
 - Codex and Pi write no title. Name them from the first prompt
   (`readOpeningPrompt`, head of file, one 256KB read, skip slash commands).
 - A `/clear`ed pane is named `-` until retitled. `looksLikeAssignedName`
@@ -367,7 +373,7 @@ the same — verify against the hook trace.
 | working | `PreToolUse` / `PostToolUse` | same |
 | turn ends | `Stop` | `Stop` |
 | waiting on you | `Notification` (see below) | `PermissionRequest` |
-| session start / clear | `SessionStart` | `SessionStart` |
+| session start / clear / resume | `SessionStart` | `SessionStart` |
 | session end | `SessionEnd` | `SessionEnd` |
 
 - **`Notification` is two events.** "Claude needs your permission…" =
@@ -379,6 +385,10 @@ the same — verify against the hook trace.
 - **`PermissionRequest` goes through `post.sh` with a fixed body.** Codex reads
   the hook's decision; exit 2 denies, bad stdout is an error. Every path must
   exit 0 and print nothing. Needs a Codex restart and trust approval.
+- **`/resume` swaps the transcript in the same pane.** `SessionStart(resume)`
+  reports the new path; `SessionEnd` sends no path (it names the old file and
+  can land last). Tool pings carry no path, so without this the native view
+  showed the left conversation until the next prompt.
 - `post.sh` infers `source` from the plugin root (`~/.claude` vs `~/.codex`).
 - `Stop` fires once per turn among hundreds of tool pings; a short trace
   sample isn't proof it's missing.
