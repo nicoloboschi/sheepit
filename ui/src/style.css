@@ -1778,6 +1778,8 @@
  * is wrong, and nothing is wrong about a context having tokens in it.
  *
  * Tabular figures so the number does not jitter sideways as it climbs. */
+/* The pane's browser is making sound (hidden pages keep playing). */
+.pane-card-audio { flex-shrink: 0; color: var(--foreground); }
 .pane-card-ctx {
   font-variant-numeric: tabular-nums;
   color: var(--primary);

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { perf } from '../perf';
 import { useSharedTick } from '../hooks/useSharedTick';
 import { useShallow } from 'zustand/react/shallow';
-import { SquareTerminal, MoreVertical, Trash2, GripHorizontal, Pencil, ChevronDown, ChevronRight, FolderTree, Plus, Pi, Feather, BellOff } from 'lucide-react';
+import { SquareTerminal, MoreVertical, Trash2, GripHorizontal, Pencil, ChevronDown, ChevronRight, FolderTree, Plus, Pi, Feather, BellOff, Volume2 } from 'lucide-react';
 import { SortableContext, useSortable } from '@dnd-kit/sortable';
 import { noShift, useDropSide } from '../dropHint';
 import { useDroppable } from '@dnd-kit/core';
@@ -193,6 +193,7 @@ function PaneCardInner({
   const session   = useStore(s => s.sessionMap[sessionId]);
   const busy = useStore(s => !!s.sessionBusy[sessionId]);
   const needsAttention = useStore(s => !!s.sessionNeedsAttention[sessionId]);
+  const audible = useStore(s => !!s.sessionAudible[sessionId]);
   const kind = getPaneKind(session);
   const name = session?.name ?? '\u2026';
   // The last segment only. A trailing slash would otherwise pop an empty
@@ -342,6 +343,7 @@ function PaneCardInner({
             {formatCtx(session.ctxTokens, session.ctxLimit)}
           </span>
         ) : null}
+        {audible && <Volume2 size={12} className="pane-card-audio" aria-label="Playing sound"><title>Playing sound</title></Volume2>}
         <PaneAge sessionId={sessionId} />
         <SheepStatus state={sheepState} />
       </div>

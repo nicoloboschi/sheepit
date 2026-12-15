@@ -27,7 +27,7 @@ interface DesktopBrowser {
   onFindOpen(cb: (id: string) => void): () => void;
   onFindResult(cb: (id: string, result: FindResult) => void): () => void;
   onDownload(cb: (id: string, download: BrowserDownload) => void): () => void;
-  onState(cb: (id: string, state: Pick<LiveBrowserState, 'url' | 'title' | 'loading' | 'canGoBack' | 'canGoForward' | 'error' | 'auth'>) => void): () => void;
+  onState(cb: (id: string, state: Pick<LiveBrowserState, 'url' | 'title' | 'loading' | 'canGoBack' | 'canGoForward' | 'error' | 'auth' | 'audible'>) => void): () => void;
 }
 
 /** What the page found: how many matches, and which one is selected. */

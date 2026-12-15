@@ -171,9 +171,11 @@ export async function createApp(bridge: DirectBridge, ai: AIService) {
 
   const server = createServer(app);
 
-  // Static UI (production build only — in dev, Vite runs separately)
+  // Static UI. Served in dev too: locally you use Vite on 4444, but the tunnel
+  // points here, and without it the remote page was a bare "Cannot GET /".
+  // In dev it is whatever `npm run build` last made — rebuild to update it.
   const uiDist = join(__dirname, '..', 'ui', 'dist');
-  if (existsSync(uiDist) && process.env.NODE_ENV !== 'development') {
+  if (existsSync(uiDist)) {
     app.use(gzipStatic(uiDist));
     app.use(express.static(uiDist));
     app.get('*', (_req, res) => res.sendFile(join(uiDist, 'index.html')));

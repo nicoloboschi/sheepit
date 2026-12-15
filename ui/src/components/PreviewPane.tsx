@@ -180,6 +180,11 @@ export default function PreviewPane({ sessionId, initialUrl, navSeq = 0 }: {
   // claim otherwise.
   useEffect(() => () => setBrowserUrl(sessionId, null), [sessionId, setBrowserUrl]);
 
+  // Sound shows on the pane's card: a hidden page keeps playing.
+  const setAudible = useStore(s => s.setAudible);
+  useEffect(() => { setAudible(sessionId, !!live?.audible); }, [live?.audible, sessionId, setAudible]);
+  useEffect(() => () => setAudible(sessionId, false), [sessionId, setAudible]);
+
   // The other direction: Back, Forward, or a link opened into this pane.
   const browserNav = useStore(s => s.browserNav);
   useEffect(() => {

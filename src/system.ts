@@ -12,6 +12,7 @@ import { readlink, readdir, readFile, rm, stat, lstat, statfs, writeFile } from 
 import { createInterface } from 'readline';
 import { readFileSync, rmSync, writeFileSync } from 'fs';
 import { configDir } from './paths.js';
+import { nativeHelper } from './native.js';
 import nodePath from 'path';
 
 const execFileAsync = promisify(execFile);
@@ -43,6 +44,24 @@ export function parsePs(out: string): Proc[] {
     });
   }
   return rows;
+}
+
+/** pid → KB as Activity Monitor counts it (resident + compressed + GPU), from
+ *  `native/footprint.swift`. `ps` RSS leaves out GPU memory: a model holding
+ *  24 GB on the GPU read 450 MB. Empty off macOS or without swiftc; root's
+ *  processes are missing from it and keep their RSS. */
+async function footprints(): Promise<Map<number, number>> {
+  const m = new Map<number, number>();
+  const bin = await nativeHelper('footprint');
+  if (!bin) return m;
+  try {
+    const { stdout } = await execFileAsync(bin, [], { maxBuffer: 4 * 1024 * 1024, timeout: 3000 });
+    for (const line of stdout.split('\n')) {
+      const [pid, kb] = line.split(' ');
+      if (pid && kb) m.set(+pid, +kb);
+    }
+  } catch { /* fall back to RSS */ }
+  return m;
 }
 
 /** `ps -axo pid=,args=` → pid → full command line. */
@@ -243,17 +262,22 @@ export function createSystemRouter(panePids: () => Map<number, string> = () => n
     try {
       // Two `ps` runs: `comm` and `args` both hold spaces, so neither can sit
       // before the other on one line and still be split reliably.
-      const [{ stdout }, { stdout: argsOut }, vm] = await Promise.all([
+      const [{ stdout }, { stdout: argsOut }, vm, fp] = await Promise.all([
         execFileAsync('ps', ['-axo', 'pid=,ppid=,pcpu=,rss=,user=,comm='], { maxBuffer: 16 * 1024 * 1024, timeout: 5000 }),
         execFileAsync('ps', ['-axo', 'pid=,args='], { maxBuffer: 32 * 1024 * 1024, timeout: 5000 }),
         process.platform === 'darwin'
           ? execFileAsync('vm_stat', [], { timeout: 2000 }).then(r => parseVmStat(r.stdout)).catch(() => null)
           : Promise.resolve(null),
+        footprints(),
       ]);
       const total = os.totalmem();
       const processes = parsePs(stdout);
       const args = parseArgs(argsOut);
-      for (const p of processes) p.args = args.get(p.pid);
+      for (const p of processes) {
+        p.args = args.get(p.pid);
+        const kb = fp.get(p.pid);
+        if (kb !== undefined) p.memMb = Math.round(kb / 1024);
+      }
       tagSessions(processes, panePids());
       res.json({
         processes,

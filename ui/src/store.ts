@@ -161,6 +161,10 @@ export interface StoreState {
    */
   browserUrls: Record<string, string>;
   setBrowserUrl: (sessionId: string, url: string | null) => void;
+  /** Panes whose browser page is making sound, so the card can say so even
+   *  while the pane is hidden. */
+  sessionAudible: Record<string, true>;
+  setAudible: (sessionId: string, on: boolean) => void;
 
   /**
    * A URL the app is *asking* a pane to show — the other direction, and the
@@ -999,6 +1003,7 @@ const useStore = create<StoreState>((set, get) => ({
   fieldOrder: _initialWorkspaces.fieldOrder ?? [],
   selectedFieldId: null,
   browserUrls: {},
+  sessionAudible: {},
   browserNav: null,
   fontSize: loadFontSize(),
   nativeFontSize: loadNativeFontSize(),
@@ -1825,6 +1830,15 @@ const useStore = create<StoreState>((set, get) => ({
       const next = { ...s.browserUrls };
       if (url) next[sessionId] = url; else delete next[sessionId];
       return { browserUrls: next };
+    });
+  },
+
+  setAudible(sessionId: string, on: boolean) {
+    set(s => {
+      if (!!s.sessionAudible[sessionId] === on) return {};
+      const next = { ...s.sessionAudible };
+      if (on) next[sessionId] = true; else delete next[sessionId];
+      return { sessionAudible: next };
     });
   },
 

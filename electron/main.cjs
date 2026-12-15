@@ -212,6 +212,7 @@ function browserState(entry) {
     canGoForward: wc.navigationHistory.canGoForward(),
     error: error ?? null,
     auth: auth ?? null,
+    audible: wc.isCurrentlyAudible(),
   };
 }
 
@@ -294,7 +295,7 @@ ipcMain.on('browser:open', (event, id, url) => {
       event.sender.send('browser:state', id, browserState(views.get(id)));
     }
   };
-  for (const name of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading', 'page-title-updated']) {
+  for (const name of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading', 'page-title-updated', 'audio-state-changed']) {
     view.webContents.on(name, () => {
       // A new navigation clears the last failure: whatever happens now is the
       // page's answer, not the previous one's.

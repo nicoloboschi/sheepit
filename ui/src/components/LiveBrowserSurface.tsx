@@ -115,6 +115,8 @@ export interface LiveBrowserState {
   streaming: boolean;
   /** The page asked for a username and password (HTTP basic auth). */
   auth?: BrowserAuthAsk | null;
+  /** Making sound right now (desktop app only). */
+  audible?: boolean;
 }
 
 export interface BrowserAuthAsk { host: string; realm: string; proxy: boolean }

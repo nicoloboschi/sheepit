@@ -610,7 +610,10 @@ Not a floating panel: it used to be, and it kept vanishing on outside clicks.
   under `.system-view`, so the pane's GitHub tool stays flush.
 - Notes (ex-Knowledge) are a place in Files' left column: `.md` in `notesDir()`.
 - **Activity** (`ActivityMonitor`, `src/system.ts`): one `ps` + `vm_stat` per
-  2s poll, only while shown. Kill refuses pid ≤ 1 and the server itself.
+  2s poll, only while shown. Memory is Activity Monitor's footprint (incl.
+  GPU + compressed) from `native/footprint.swift`, falling back to `ps` RSS
+  (root's processes, no swiftc). Swift helpers build via `src/native.ts`.
+  Kill refuses pid ≤ 1 and the server itself.
 - **Disk** (`DiskPage`, `src/system.ts`): one `du -k -x` per scan under
   `taskpolicy -b` (macOS background QoS) / `nice`+`ionice -c3`. Keeps folders
   ≥ 1 MB only; a folder's files are read live. The finished scan is saved to
@@ -794,8 +797,10 @@ Anything that reaches sheepit has a shell as this user.
   cloudflared sends `x-forwarded-for`, so auth applies (checked: 401 without
   the password; a WebSocket without it is refused, which Cloudflare shows as
   502). The `ricettine` tunnel beside it is another app's. The old ngrok agent
-  (`dev.sheepit.ngrok`) is unloaded, not deleted.
+  (`dev.sheepit.ngrok`) is deleted; the Cloudflare tunnel is the only way in.
 - **Never expose sheepit through a tunnel without auth.**
+- The server serves `ui/dist` in dev too (the tunnel hits 4445, not Vite).
+  Under `./dev.sh` that page is the last `npm run build`; rebuild to update it.
 
 ## PTY daemon — keep it empty
 
@@ -814,7 +819,12 @@ as it does. It ignores SIGHUP/SIGTERM/SIGINT.
 - A stale daemon holding shells is kept; replace deliberately with
   `./dev.sh --fresh-daemon`.
 - Restored sessions whose daemon died get a fresh shell + replayed ring, then
-  the agent resume command (`AGENT_RESUME_COMMANDS`, `aiResumeAgents`). The
+  the agent resume command (`AGENT_RESUME_COMMANDS`, `aiResumeAgents`).
+  They are listed at once (pid 0, ring shown) but their shells start
+  `RESTORE_CONCURRENCY` at a time (`startRestoredShells`); a slot frees when
+  the shell prints and then goes quiet (silence before the first byte is rc
+  files loading, not done; the 15s deadline is the backstop). Opening a queued pane moves it to the front. ~95
+  login shells started together took 10+ minutes. The
   write waits for quiet output (`RESUME_SETTLE_MS`, `RESUME_DEADLINE_MS`);
   pane exit or any typing cancels it. A Claude pane whose last reported
   state was busy/waiting also gets a prompt on that line
