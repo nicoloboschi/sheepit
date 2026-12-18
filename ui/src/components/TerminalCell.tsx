@@ -281,6 +281,7 @@ function saveSplitPct(sid: string, pct: number): void {
 import { useDndEnabled } from '../dndEnabled';
 import { preferences } from '../preferences';
 import { isNarrowScreen } from '../platform';
+import { readOpenFilesInBrowser, fileUrl } from '../openFiles';
 import NativePane, { readPaneMode, writePaneMode, subscribePaneMode } from './NativePane';
 
 // No output filtering needed — direct PTY output is passed through as-is.
@@ -623,10 +624,20 @@ function TerminalCellInner({ sessionId, gridId, paneIndex, isActive, tile = fals
       } catch { /* open it as written */ }
     }
     const absPath = !cwd ? cleaned : `${cwd}/${cleaned.replace(/^\.\//, '')}`;
+    // By default the file opens as a `file://` page in this pane's own browser,
+    // beside the terminal that printed it (Settings → Appearance). A tile has
+    // no browser, so it keeps the Files panel.
+    const url = !tile && readOpenFilesInBrowser() ? fileUrl(absPath) : null;
+    if (url) {
+      setPreviewUrl(url);
+      setPreviewNav(n => n + 1);
+      setView('split-preview');
+      return;
+    }
     // A window event rather than a prop threaded up to App, where the panel's
     // state lives — the same channel AgentPane uses.
     window.dispatchEvent(new CustomEvent('sheepit:open-file', { detail: { path: absPath, line } }));
-  }, [sessionId]);
+  }, [sessionId, tile]);
   const handleFileLinkRef = useRef(handleFileLink);
   handleFileLinkRef.current = handleFileLink;
 

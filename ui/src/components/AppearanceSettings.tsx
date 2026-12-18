@@ -10,6 +10,7 @@ import {
   DEFAULT_TERMINAL_FONT,
 } from '../theme';
 import { CURSORS, readCursor, setCursor, readClickSound, setClickSound, type CursorId } from '../clickSound';
+import { readOpenFilesInBrowser, setOpenFilesInBrowser } from '../openFiles';
 import { resolveFontStack, type StackResolution } from '../fontAvailability';
 import {
   GOOGLE_MONO_FONTS,
@@ -84,6 +85,7 @@ export function AppearanceContent() {
   const setNativeFontSize = useStore(s => s.setNativeFontSize);
   const [cursor, pickCursor] = useState<CursorId>(readCursor);
   const [sound, pickSound] = useState(readClickSound);
+  const [filesInBrowser, pickFilesInBrowser] = useState(readOpenFilesInBrowser);
 
   // The box is a draft until it is committed, so a half-typed family name does
   // not repaint every terminal on each keystroke — each repaint refits the grid
@@ -194,6 +196,13 @@ export function AppearanceContent() {
             <div className="text-[10px]" style={{ color: 'var(--muted-foreground)' }}>A soft tap when you press a button.</div>
           </div>
           <input type="checkbox" checked={sound} onChange={e => { setClickSound(e.target.checked); pickSound(e.target.checked); }} />
+        </label>
+        <label className="flex items-center gap-3 py-1.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-medium">Open files in the pane's browser</div>
+            <div className="text-[10px]" style={{ color: 'var(--muted-foreground)' }}>A file you click in a pane opens there as a file:// page. Off: it opens in System's Files.</div>
+          </div>
+          <input type="checkbox" checked={filesInBrowser} onChange={e => { setOpenFilesInBrowser(e.target.checked); pickFilesInBrowser(e.target.checked); }} />
         </label>
       </section>
 
