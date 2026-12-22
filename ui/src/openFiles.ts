@@ -8,8 +8,8 @@ export function setOpenFilesInBrowser(on: boolean): void {
   preferences.setItem(OPEN_FILES_IN_BROWSER_KEY, on ? 'on' : 'off');
 }
 
-/** `/a b/c#1.md` → `file:///a%20b/c%231.md`. Null for anything not absolute
- *  (`~/…` included: the home folder is the server's to expand). */
+/** `/a b/c#1.md` → `file:///a%20b/c%231.md`. Null for anything not absolute:
+ *  expand `~/…` first (the home folder is the server's, see handleFileLink). */
 export function fileUrl(path: string): string | null {
   if (!path.startsWith('/')) return null;
   return 'file://' + path.split('/').map(encodeURIComponent).join('/');

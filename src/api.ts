@@ -2141,9 +2141,10 @@ export function createApiRouter(bridge: DirectBridge, logBuffer: LogBuffer, ai: 
         bridge.getForegroundCwd(sessionId),
         new Promise<null>(resolve => setTimeout(resolve, 300, null)),
       ]);
-      res.json({ cwd: cwd || fallback });
+      // `home` lets a clicked `~/…` path become a real one (a file:// page).
+      res.json({ cwd: cwd || fallback, home: os.homedir() });
     } catch {
-      res.json({ cwd: fallback });
+      res.json({ cwd: fallback, home: os.homedir() });
     }
   });
 

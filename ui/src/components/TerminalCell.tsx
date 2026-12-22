@@ -616,14 +616,19 @@ function TerminalCellInner({ sessionId, gridId, paneIndex, isActive, tile = fals
     // The live foreground-process cwd (e.g. Claude Code's working directory):
     // a relative path it printed — `out/foo.mp4` — points at the file IT
     // created, not wherever the shell happens to be.
+    // `~/…` needs the server's home folder for the same reason.
     let cwd = '';
-    if (!cleaned.startsWith('/') && !cleaned.startsWith('~/')) {
+    let home = '';
+    if (!cleaned.startsWith('/')) {
       try {
         const res = await fetch(`/api/fs/${encodeURIComponent(sessionId)}/cwd`);
-        cwd = ((await res.json()).cwd as string) ?? '';
+        const d = await res.json() as { cwd?: string; home?: string };
+        cwd = d.cwd ?? '';
+        home = d.home ?? '';
       } catch { /* open it as written */ }
     }
-    const absPath = !cwd ? cleaned : `${cwd}/${cleaned.replace(/^\.\//, '')}`;
+    const absPath = cleaned.startsWith('~/') ? (home ? `${home}/${cleaned.slice(2)}` : cleaned)
+      : !cwd || cleaned.startsWith('/') ? cleaned : `${cwd}/${cleaned.replace(/^\.\//, '')}`;
     // By default the file opens as a `file://` page in this pane's own browser,
     // beside the terminal that printed it (Settings → Appearance). A tile has
     // no browser, so it keeps the Files panel.

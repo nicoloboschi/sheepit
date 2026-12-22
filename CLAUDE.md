@@ -611,8 +611,8 @@ Not a floating panel: it used to be, and it kept vanishing on outside clicks.
 - `connectSession` (sidebar, ⌘K, pasture) switches back to Agents. A path
   clicked in a pane (terminal, chat) opens by default as a `file://` page in
   that pane's own browser (`handleFileLink`, `ui/src/openFiles.ts`, Settings →
-  Appearance, `sheepit:open-files-in-browser`). Off, from a tile, `~/…`, or
-  from elsewhere (agent tab, diff, Disk), it goes through `sheepit:open-file`,
+  Appearance, `sheepit:open-files-in-browser`; `~/…` is expanded with the
+  server's home from `/fs/:id/cwd`). Off, from a tile, or from elsewhere (agent tab, diff, Disk), it goes through `sheepit:open-file`,
   handled in `App.tsx`, and switches to System.
 - Pages (a dock): Files, Terminals, GitHub (`GithubPage`), Reps, Activity,
   Disk. Files stays mounted under other pages; the rest mount while shown.
